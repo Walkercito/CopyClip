@@ -79,7 +79,7 @@ You need CMake ≥ 3.28, Ninja, a C++23 compiler, and vcpkg with `VCPKG_ROOT` ex
 ```bash
 # Debian / Ubuntu
 sudo apt install cmake ninja-build qt6-base-dev qt6-tools-dev libgl-dev \
-             libx11-dev libgtkmm-4.0-dev libadwaita-1-dev
+             libx11-dev libxtst-dev libgtkmm-4.0-dev libadwaita-1-dev
 ```
 
 vcpkg pulls the rest (GoogleTest, spdlog, nlohmann-json, SQLiteCpp) from the manifest at configure time. Then:

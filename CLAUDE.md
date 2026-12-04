@@ -54,9 +54,10 @@ asynchronous: an image (`read_texture_async`) is tried first, else text, else ri
 — and the `text/html` stream is drained with `splice_async`, because a synchronous read
 would block the GLib main loop the X11/INCR transfer depends on and deadlock the UI.
 Pasting into the previously-focused window (`ui/KeystrokePaster`, when auto-paste is on)
-injects Ctrl+V through a transient `/dev/uinput` virtual keyboard — kernel-level, so it
-reaches X11 and Wayland apps alike; it needs `/dev/uinput` write access (the `input`
-group), falling back to `xdotool`/`wtype`/`ydotool`.
+injects Ctrl+V through XTEST on an X11 session (no permissions needed). Otherwise it uses a
+transient `/dev/uinput` virtual keyboard — kernel-level, so it reaches X11 and Wayland apps
+alike; it needs `/dev/uinput` write access (the `input` group), falling back to
+`xdotool`/`wtype`/`ydotool`.
 
 ## Toolchain
 
@@ -84,15 +85,16 @@ they can be removed once no longer needed:
 - **Engine — Qt headless adapter + X11 hotkey:** `qt6-base-dev` `qt6-tools-dev` `libgl-dev`
   `libx11-dev`
 - **GTK4 UI — gtkmm + libadwaita:** `libgtkmm-4.0-dev` `libadwaita-1-dev` (these pull
-  `libgtk-4-dev`, `libglibmm-2.68-dev`, `libsigc++-3.0-dev`)
+  `libgtk-4-dev`, `libglibmm-2.68-dev`, `libsigc++-3.0-dev`); `libxtst-dev` for the X11
+  auto-paste
 - **Build / analysis:** `ninja-build` `valgrind`
 
 ```sh
 # install
-sudo apt install -y qt6-base-dev qt6-tools-dev libgl-dev libx11-dev \
+sudo apt install -y qt6-base-dev qt6-tools-dev libgl-dev libx11-dev libxtst-dev \
                     libgtkmm-4.0-dev libadwaita-1-dev ninja-build valgrind
 # remove when done
-sudo apt remove --autoremove qt6-base-dev qt6-tools-dev libgl-dev libx11-dev \
+sudo apt remove --autoremove qt6-base-dev qt6-tools-dev libgl-dev libx11-dev libxtst-dev \
                              libgtkmm-4.0-dev libadwaita-1-dev valgrind
 ```
 

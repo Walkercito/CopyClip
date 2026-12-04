@@ -21,6 +21,11 @@
 #include <utility>
 #include <vector>
 
+// Last: Xlib's macros (None, True, Bool, Status...) would clash with the headers above.
+#include <X11/Xlib.h>
+#include <X11/extensions/XTest.h>
+#include <X11/keysym.h>
+
 namespace copyclip::ui {
 
 namespace {
@@ -40,6 +45,45 @@ constexpr const char* kDeviceName = "copyclip-paste";
 constexpr std::int32_t kKeyPress = 1;
 constexpr std::int32_t kKeyRelease = 0;
 constexpr std::int32_t kSynValue = 0;
+
+// Ctrl+V as four key events: press Ctrl, press V, release V, release Ctrl.
+template <typename Code>
+[[nodiscard]] constexpr std::array<std::pair<Code, bool>, 4> ctrl_v_strokes(Code ctrl, Code v) {
+    return {{{ctrl, true}, {v, true}, {v, false}, {ctrl, false}}};
+}
+
+struct DisplayCloser {
+    void operator()(Display* display) const { XCloseDisplay(display); }
+};
+
+// Inject Ctrl+V through XTEST, the X server's own input-synthesis extension: no
+// device permission or external tool needed. X11 sessions only — under XWayland it
+// would reach X11 clients alone.
+[[nodiscard]] bool paste_via_xtest() {
+    const std::unique_ptr<Display, DisplayCloser> display{XOpenDisplay(nullptr)};
+    if (!display) {
+        return false;
+    }
+    int event_base = 0;
+    int error_base = 0;
+    int major = 0;
+    int minor = 0;
+    if (XTestQueryExtension(display.get(), &event_base, &error_base, &major, &minor) == False) {
+        return false;
+    }
+    const KeyCode ctrl = XKeysymToKeycode(display.get(), XK_Control_L);
+    const KeyCode v = XKeysymToKeycode(display.get(), XK_v);
+    if (ctrl == 0 || v == 0) {
+        return false;
+    }
+    bool ok = true;
+    for (const auto& [code, pressed] : ctrl_v_strokes(ctrl, v)) {
+        ok = ok && XTestFakeKeyEvent(display.get(), code, pressed ? True : False, CurrentTime) != 0;
+        XFlush(display.get());
+        std::this_thread::sleep_for(kKeyEventDelay);
+    }
+    return ok;
+}
 
 // Driving /dev/uinput means C open()/ioctl() varargs and a flat type/code/value
 // event struct, which trip pro-type-vararg and easily-swappable-parameters — rules
@@ -109,15 +153,11 @@ private:
     device.mark_created();
     std::this_thread::sleep_for(kDeviceSettle);
 
-    // Press Ctrl, press V, release V, release Ctrl — each followed by a SYN report.
-    const std::array<std::pair<std::uint16_t, std::int32_t>, 4> strokes = {
-        {{KEY_LEFTCTRL, kKeyPress},
-         {KEY_V, kKeyPress},
-         {KEY_V, kKeyRelease},
-         {KEY_LEFTCTRL, kKeyRelease}}};
+    // Each key event is followed by a SYN report.
     bool ok = true;
-    for (const auto& [code, value] : strokes) {
-        ok = ok && emit(fd, EV_KEY, code, value) && emit(fd, EV_SYN, SYN_REPORT, kSynValue);
+    for (const auto& [code, pressed] : ctrl_v_strokes<std::uint16_t>(KEY_LEFTCTRL, KEY_V)) {
+        ok = ok && emit(fd, EV_KEY, code, pressed ? kKeyPress : kKeyRelease) &&
+             emit(fd, EV_SYN, SYN_REPORT, kSynValue);
         std::this_thread::sleep_for(kKeyEventDelay);
     }
     return ok;
@@ -162,6 +202,10 @@ void KeystrokePaster::paste() const {
     const core::SessionType session = session_;
     const std::shared_ptr<spdlog::logger> logger = spdlog::default_logger();
     std::thread([session, logger] {
+        if (session == core::SessionType::X11 && paste_via_xtest()) {
+            logger->debug("auto-paste: Ctrl+V injected via XTEST");
+            return;
+        }
         if (paste_via_uinput()) {
             logger->debug("auto-paste: Ctrl+V injected via /dev/uinput");
             return;
