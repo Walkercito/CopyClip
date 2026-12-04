@@ -86,7 +86,7 @@ jobs:
 
       - name: Upload artifacts (validation runs)
         if: github.ref_type != 'tag'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: copyclip-${{ matrix.arch }}
           path: dist/*
