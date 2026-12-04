@@ -86,10 +86,15 @@ constexpr int kMetaIconSize = 12;
     return kind == core::ClipKind::Image ? "image-x-generic-symbolic" : "text-x-generic-symbolic";
 }
 
+constexpr char32_t kGreekFinalSigma = U'ς';
+constexpr char32_t kGreekSigma = U'σ';
+
 // GLib's simple case mapping: unlike g_utf8_strdown, it ignores the locale, so
-// "I" folds to "i" in every language, Turkish included.
+// "I" folds to "i" in every language, Turkish included. It keeps a final sigma,
+// so that is folded by hand, as Unicode case folding does: "ΟΣ" finds "ος".
 [[nodiscard]] char32_t fold_case(char32_t code_point) {
-    return g_unichar_tolower(code_point);
+    const char32_t lower = g_unichar_tolower(code_point);
+    return lower == kGreekFinalSigma ? kGreekSigma : lower;
 }
 
 } // namespace
@@ -228,6 +233,7 @@ MatchQuality ClipCard::search(std::u32string_view query) {
     if (query.empty()) {
         folded_.clear();
         folded_.shrink_to_fit();
+        hits_.shrink_to_fit();
         match_ = MatchQuality::Substring;
     } else if (content_label_ == nullptr) {
         match_ = MatchQuality::None;
