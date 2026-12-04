@@ -52,6 +52,35 @@ template <typename Code>
     return {{{ctrl, true}, {v, true}, {v, false}, {ctrl, false}}};
 }
 
+// Shift, Alt, Super and AltGr. Ctrl is part of Ctrl+V; Caps Lock and Num Lock are toggles.
+constexpr auto kStrayModifiers =
+    static_cast<unsigned int>(ShiftMask | Mod1Mask | Mod4Mask | Mod5Mask);
+constexpr auto kModifierReleaseTimeout = std::chrono::seconds(1);
+constexpr auto kModifierPollInterval = std::chrono::milliseconds(10);
+
+// XTEST adds to the keys physically held: a Shift or Alt still down from the paste
+// shortcut would turn Ctrl+V into another shortcut. Wait for its release rather than
+// fake one, which could leave the key stuck.
+void wait_for_stray_modifiers(Display* display) {
+    const Window root = XDefaultRootWindow(display);
+    const auto deadline = std::chrono::steady_clock::now() + kModifierReleaseTimeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        Window root_return = 0;
+        Window child = 0;
+        int root_x = 0;
+        int root_y = 0;
+        int window_x = 0;
+        int window_y = 0;
+        unsigned int mask = 0;
+        if (XQueryPointer(display, root, &root_return, &child, &root_x, &root_y, &window_x,
+                          &window_y, &mask) == False ||
+            (mask & kStrayModifiers) == 0) {
+            return;
+        }
+        std::this_thread::sleep_for(kModifierPollInterval);
+    }
+}
+
 struct DisplayCloser {
     void operator()(Display* display) const { XCloseDisplay(display); }
 };
@@ -76,6 +105,7 @@ struct DisplayCloser {
     if (ctrl == 0 || v == 0) {
         return false;
     }
+    wait_for_stray_modifiers(display.get());
     bool ok = true;
     for (const auto& [code, pressed] : ctrl_v_strokes(ctrl, v)) {
         ok = ok && XTestFakeKeyEvent(display.get(), code, pressed ? True : False, CurrentTime) != 0;
