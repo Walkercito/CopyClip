@@ -64,17 +64,22 @@ struct PointerState {
 };
 
 [[nodiscard]] PointerState query_pointer(Display* display) {
-    Window root_return = 0;
+    Window root_return = None;
     int root_x = 0;
     int root_y = 0;
     int window_x = 0;
     int window_y = 0;
-    // Modifiers start as held: a failed reply leaves them unwritten. False from the call
-    // only means the pointer is on another screen; the mask is filled either way.
+    // Modifiers start as held: a failed reply leaves them unwritten.
     PointerState state{.modifiers = kStrayModifiers, .top_level = None};
-    static_cast<void>(XQueryPointer(display, XDefaultRootWindow(display), &root_return,
-                                    &state.top_level, &root_x, &root_y, &window_x, &window_y,
-                                    &state.modifiers));
+    const auto query = [&](Window root) {
+        return XQueryPointer(display, root, &root_return, &state.top_level, &root_x, &root_y,
+                             &window_x, &window_y, &state.modifiers) != False;
+    };
+    // False with a root: the pointer is on that other screen, and only its root knows the
+    // child. The mask is filled either way.
+    if (!query(XDefaultRootWindow(display)) && root_return != None) {
+        static_cast<void>(query(root_return));
+    }
     return state;
 }
 
