@@ -4,6 +4,7 @@
 // appears in the widget code.
 
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 namespace copyclip::ui {
@@ -37,6 +38,14 @@ inline constexpr const char* kToastPinCollidesWithPaste = "Already used by Paste
 
 // Code points shown on a collapsed card before truncation.
 inline constexpr std::size_t kMaxPreviewChars = 120;
+
+// Search hits are painted like a find-in-page match: bold over a translucent
+// yellow (GNOME palette yellow 3, #f6d32d), which reads on light and dark themes.
+// Pango takes 16-bit colour channels.
+inline constexpr std::uint16_t kHighlightRed = 0xf6f6;
+inline constexpr std::uint16_t kHighlightGreen = 0xd3d3;
+inline constexpr std::uint16_t kHighlightBlue = 0x2d2d;
+inline constexpr std::uint16_t kHighlightAlpha = 0x6666; // 40 %
 
 // Startup flag (written into the autostart .desktop Exec) that begins hidden in
 // the background while still capturing. Kept in sync with scripts/install.sh.

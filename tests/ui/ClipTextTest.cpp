@@ -3,9 +3,13 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace {
 
+using copyclip::ui::FlatCodePoint;
+using copyclip::ui::FlatReader;
 using copyclip::ui::make_preview;
 using copyclip::ui::make_valid_utf8;
 using copyclip::ui::Preview;
@@ -108,6 +112,52 @@ TEST(ClipTextTest, MakePreviewSanitizesBinaryContent) {
     const std::string binary{"\x89\xFF\x01ok", 5};
     const Preview preview = make_preview(binary, 100);
     EXPECT_EQ(make_valid_utf8(preview.text), preview.text);
+}
+
+std::vector<FlatCodePoint> read_all(std::string_view text) {
+    std::vector<FlatCodePoint> read;
+    FlatReader reader{text};
+    while (const auto code_point = reader.next()) {
+        read.push_back(*code_point);
+    }
+    return read;
+}
+
+TEST(ClipTextTest, FlatReaderSpansAWhitespaceRunWithOneSpace) {
+    const auto read = read_all("a \n\tb");
+    ASSERT_EQ(read.size(), 3U);
+    EXPECT_EQ(read.at(1).value, U' ');
+    EXPECT_EQ(read.at(1).begin, 1U);
+    EXPECT_EQ(read.at(1).end, 4U);
+    EXPECT_EQ(read.at(2).begin, 4U);
+}
+
+TEST(ClipTextTest, FlatReaderTrimsBothEnds) {
+    const auto read = read_all("  \u00e9 \n");
+    ASSERT_EQ(read.size(), 1U);
+    EXPECT_EQ(read.front().value, U'\u00e9');
+    EXPECT_EQ(read.front().begin, 2U);
+    EXPECT_EQ(read.front().end, 4U);
+}
+
+TEST(ClipTextTest, FlatReaderReadsAMalformedByteAsOneReplacement) {
+    const auto read = read_all("\xC3x");
+    ASSERT_EQ(read.size(), 2U);
+    EXPECT_EQ(read.front().value, U'\uFFFD');
+    EXPECT_EQ(read.front().end, 1U);
+    EXPECT_EQ(read.back().value, U'x');
+}
+
+TEST(ClipTextTest, FlatReaderReportsFlattenedStructure) {
+    FlatReader spaces{"a  b"};
+    while (spaces.next()) {
+    }
+    EXPECT_FALSE(spaces.flattened_structure());
+
+    FlatReader lines{"a\nb"};
+    while (lines.next()) {
+    }
+    EXPECT_TRUE(lines.flattened_structure());
 }
 
 } // namespace

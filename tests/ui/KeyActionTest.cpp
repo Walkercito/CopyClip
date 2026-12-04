@@ -3,7 +3,6 @@
 #include <gtest/gtest.h>
 
 #include <gdk/gdk.h>
-#include <gdk/gdkkeysyms.h>
 
 namespace {
 

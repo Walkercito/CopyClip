@@ -1,6 +1,10 @@
 #include "ui/ClipText.hpp"
 
+#include <algorithm>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace copyclip::ui {
 
@@ -9,11 +13,24 @@ namespace {
 // The single ellipsis character (U+2026) appended to a truncated preview.
 constexpr std::string_view kEllipsis{"…"};
 
+// U+FFFD (REPLACEMENT CHARACTER), which stands in for every malformed byte.
+constexpr char32_t kReplacementCodePoint = 0xFFFDU;
+constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
+
+constexpr std::string_view kAsciiWhitespace{" \t\n\r\f\v"};
+
+// Structural whitespace makes the flattened preview hide something (line breaks,
+// tab layout), so the card should offer to expand even when it fits the limit.
+constexpr std::string_view kStructuralWhitespace{"\n\r\t"};
+
+constexpr char32_t kMaxCodePoint = 0x10FFFFU;
+constexpr char32_t kFirstSurrogate = 0xD800U;
+constexpr char32_t kLastSurrogate = 0xDFFFU;
+
 // Classification of a UTF-8 lead byte: `length` is the encoded sequence length (1
 // for ASCII) or 0 for an invalid lead (a stray continuation byte or 0xF8+).
 // `min_code_point` is the smallest value the sequence may legally encode (used to
-// reject overlong forms); `initial_bits` are the lead byte's payload bits. This is
-// the single source of the UTF-8 lead-byte masks, shared by both consumers below.
+// reject overlong forms); `initial_bits` are the lead byte's payload bits.
 struct LeadByte {
     std::size_t length;
     char32_t min_code_point;
@@ -36,109 +53,88 @@ struct LeadByte {
     return {0, 0U, 0U};
 }
 
-// Bytes in the UTF-8 sequence introduced by `lead`. An invalid lead byte counts
-// as one byte so a malformed string still advances and terminates.
-[[nodiscard]] std::size_t sequence_length(unsigned char lead) {
-    const std::size_t length = classify_lead(lead).length;
-    return length == 0 ? 1 : length;
-}
+struct Decoded {
+    char32_t value;
+    std::size_t length;
+};
 
-[[nodiscard]] bool is_ascii_whitespace(char ch) {
-    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' || ch == '\v';
-}
-
-// Structural whitespace makes the flattened preview hide something (line breaks,
-// tab layout), so the card should offer to expand even when it fits the limit.
-[[nodiscard]] bool is_structural_whitespace(char ch) {
-    return ch == '\n' || ch == '\r' || ch == '\t';
+// The code point encoded at the start of non-empty `text`, or nullopt when those
+// bytes are malformed: truncated, overlong, a UTF-16 surrogate, or past U+10FFFF.
+[[nodiscard]] std::optional<Decoded> decode(std::string_view text) {
+    const LeadByte info = classify_lead(static_cast<unsigned char>(text.front()));
+    if (info.length == 0 || info.length > text.size()) {
+        return std::nullopt;
+    }
+    char32_t code_point = info.initial_bits;
+    for (const char byte : text.substr(1, info.length - 1)) {
+        const auto continuation = static_cast<unsigned char>(byte);
+        if ((continuation & 0xC0U) != 0x80U) {
+            return std::nullopt;
+        }
+        code_point = static_cast<char32_t>((code_point << 6U) | (continuation & 0x3FU));
+    }
+    if (code_point < info.min_code_point || code_point > kMaxCodePoint ||
+        (code_point >= kFirstSurrogate && code_point <= kLastSurrogate)) {
+        return std::nullopt;
+    }
+    return Decoded{.value = code_point, .length = info.length};
 }
 
 } // namespace
 
 std::string make_valid_utf8(std::string_view text) {
-    // The UTF-8 encoding of U+FFFD (REPLACEMENT CHARACTER).
-    static constexpr std::string_view kReplacement{"\xEF\xBF\xBD"};
-
     std::string out;
     out.reserve(text.size());
-    std::size_t pos = 0;
-    while (pos < text.size()) {
-        const auto lead = static_cast<unsigned char>(text[pos]);
-        const LeadByte info = classify_lead(lead);
-        if (info.length == 1) { // plain ASCII
-            out.push_back(static_cast<char>(lead));
-            ++pos;
-            continue;
-        }
-        if (info.length == 0) { // stray continuation / invalid lead (e.g. 0x89 in a PNG)
+    for (std::size_t pos = 0; pos < text.size();) {
+        if (const auto decoded = decode(text.substr(pos))) {
+            out.append(text.substr(pos, decoded->length));
+            pos += decoded->length;
+        } else {
+            // Resync one byte at a time, as the standard advises.
             out.append(kReplacement);
             ++pos;
-            continue;
         }
-
-        char32_t code_point = info.initial_bits;
-        bool valid = pos + info.length <= text.size();
-        for (std::size_t offset = 1; valid && offset < info.length; ++offset) {
-            const auto continuation = static_cast<unsigned char>(text[pos + offset]);
-            if ((continuation & 0xC0U) != 0x80U) {
-                valid = false;
-                break;
-            }
-            code_point = static_cast<char32_t>((code_point << 6U) | (continuation & 0x3FU));
-        }
-        // Reject truncated sequences, overlong encodings, UTF-16 surrogates, and
-        // points past U+10FFFF; resync one byte at a time as the standard advises.
-        if (!valid || code_point < info.min_code_point || code_point > 0x10FFFFU ||
-            (code_point >= 0xD800U && code_point <= 0xDFFFU)) {
-            out.append(kReplacement);
-            ++pos;
-            continue;
-        }
-        out.append(text.substr(pos, info.length));
-        pos += info.length;
     }
     return out;
 }
 
+std::optional<FlatCodePoint> FlatReader::next() {
+    const std::size_t run = at_;
+    at_ = std::min(text_.find_first_not_of(kAsciiWhitespace, run), text_.size());
+    const std::string_view gap = text_.substr(run, at_ - run);
+    structure_ = structure_ || gap.find_first_of(kStructuralWhitespace) != std::string_view::npos;
+    if (at_ == text_.size()) {
+        return std::nullopt;
+    }
+    const bool leading = run == 0;
+    if (!gap.empty() && !leading) {
+        return FlatCodePoint{.value = U' ', .begin = run, .end = at_};
+    }
+    const auto decoded = decode(text_.substr(at_));
+    const FlatCodePoint code_point =
+        decoded ? FlatCodePoint{.value = decoded->value, .begin = at_, .end = at_ + decoded->length}
+                : FlatCodePoint{.value = kReplacementCodePoint, .begin = at_, .end = at_ + 1};
+    at_ = code_point.end;
+    return code_point;
+}
+
 Preview make_preview(std::string_view content, std::size_t max_code_points) {
-    // Work on a UTF-8-valid copy so truncation never splits a sequence and the
-    // preview can't carry binary into a GtkLabel.
+    // Work on a UTF-8-valid copy so the preview can't carry binary into a GtkLabel.
     const std::string safe = make_valid_utf8(content);
-
-    // Flatten to a single line: collapse every run of ASCII whitespace to one
-    // space and trim the ends. Multi-byte UTF-8 bytes are never ASCII whitespace,
-    // so they pass through untouched.
-    std::string flat;
-    flat.reserve(safe.size());
-    bool has_structure = false;
-    bool pending_space = false;
-    for (const char ch : safe) {
-        if (is_ascii_whitespace(ch)) {
-            has_structure = has_structure || is_structural_whitespace(ch);
-            pending_space = !flat.empty(); // trim leading; mark an internal gap
-            continue;
+    std::string text;
+    FlatReader reader{safe};
+    for (std::size_t shown = 0; const auto code_point = reader.next(); ++shown) {
+        if (shown == max_code_points && max_code_points != 0) {
+            text.append(kEllipsis);
+            return {.text = std::move(text), .truncated = true};
         }
-        if (pending_space) {
-            flat.push_back(' ');
-            pending_space = false;
+        if (code_point->value == U' ') {
+            text.push_back(' ');
+        } else {
+            text.append(safe, code_point->begin, code_point->end - code_point->begin);
         }
-        flat.push_back(ch);
     }
-
-    if (max_code_points == 0) {
-        return {flat, has_structure};
-    }
-
-    std::size_t byte = 0;
-    std::size_t code_points = 0;
-    while (byte < flat.size() && code_points < max_code_points) {
-        byte += sequence_length(static_cast<unsigned char>(flat[byte]));
-        ++code_points;
-    }
-
-    const bool length_truncated = byte < flat.size();
-    std::string text = length_truncated ? flat.substr(0, byte) + std::string{kEllipsis} : flat;
-    return {std::move(text), length_truncated || has_structure};
+    return {.text = std::move(text), .truncated = reader.flattened_structure()};
 }
 
 } // namespace copyclip::ui

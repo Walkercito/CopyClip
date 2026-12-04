@@ -1,6 +1,8 @@
 #include "ui/widgets/ClipCard.hpp"
 
 #include "ui/ClipText.hpp"
+#include "ui/Constants.hpp"
+#include "ui/Fuzzy.hpp"
 
 #include <gtkmm/enums.h>
 #include <gtkmm/image.h>
@@ -9,6 +11,9 @@
 #include <gdkmm/enums.h>
 #include <gdkmm/pixbuf.h>
 #include <gdkmm/texture.h>
+
+#include <pangomm/attributes.h>
+#include <pangomm/attrlist.h>
 
 #include <giomm/memoryinputstream.h>
 
@@ -25,6 +30,7 @@
 #include <ctime>
 #include <format>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -78,6 +84,17 @@ constexpr int kMetaIconSize = 12;
 // Symbolic icon name for the clip's content type — the leading cue on each card.
 [[nodiscard]] const char* type_icon_name(core::ClipKind kind) {
     return kind == core::ClipKind::Image ? "image-x-generic-symbolic" : "text-x-generic-symbolic";
+}
+
+constexpr char32_t kGreekFinalSigma = U'ς';
+constexpr char32_t kGreekSigma = U'σ';
+
+// GLib's simple case mapping: unlike g_utf8_strdown, it ignores the locale, so
+// "I" folds to "i" in every language, Turkish included. It keeps a final sigma,
+// so that is folded by hand, as Unicode case folding does: "ΟΣ" finds "ος".
+[[nodiscard]] char32_t fold_case(char32_t code_point) {
+    const char32_t lower = g_unichar_tolower(code_point);
+    return lower == kGreekFinalSigma ? kGreekSigma : lower;
 }
 
 } // namespace
@@ -193,8 +210,10 @@ ClipCard::ClipCard(const core::ClipboardEntry& entry, std::vector<std::byte> ima
 
 void ClipCard::render_text() {
     const Preview preview = make_preview(entry_.content, max_chars_);
+    const std::string shown = expanded_ ? make_valid_utf8(entry_.content) : preview.text;
 
-    content_label_->set_text(expanded_ ? entry_.content : preview.text);
+    content_label_->set_text(shown);
+    highlight(shown);
     content_label_->set_ellipsize(expanded_ ? Pango::EllipsizeMode::NONE
                                             : Pango::EllipsizeMode::END);
     content_label_->set_lines(expanded_ ? -1 : kCollapsedLines);
@@ -203,6 +222,53 @@ void ClipCard::render_text() {
     if (preview.truncated) {
         toggle_button_->set_label(expanded_ ? "Show less" : "Show all");
     }
+}
+
+std::u32string ClipCard::fold_query(std::string_view query) {
+    return fold_text(query, fold_case);
+}
+
+MatchQuality ClipCard::search(std::u32string_view query) {
+    hits_.clear();
+    if (query.empty()) {
+        folded_.clear();
+        folded_.shrink_to_fit();
+        hits_.shrink_to_fit();
+        match_ = MatchQuality::Substring;
+    } else if (content_label_ == nullptr) {
+        match_ = MatchQuality::None;
+    } else {
+        if (folded_.empty()) {
+            folded_ = fold_text(entry_.content, fold_case);
+        }
+        Match found = find_match(query, folded_);
+        match_ = found.quality;
+        hits_ = std::move(found.hits);
+    }
+    if (content_label_ != nullptr && match_ != MatchQuality::None) {
+        highlight(content_label_->get_text().raw());
+    }
+    return match_;
+}
+
+void ClipCard::highlight(std::string_view shown) {
+    if (hits_.empty() && !highlighted_) {
+        return;
+    }
+    Pango::AttrList attributes;
+    for (const auto [begin, end] : hit_ranges(shown, hits_, expanded_ ? 0 : max_chars_)) {
+        for (Pango::Attribute attribute :
+             {Pango::Attribute{Pango::Attribute::create_attr_weight(Pango::Weight::BOLD)},
+              Pango::Attribute{Pango::Attribute::create_attr_background(
+                  kHighlightRed, kHighlightGreen, kHighlightBlue)},
+              Pango::Attribute{Pango::Attribute::create_attr_background_alpha(kHighlightAlpha)}}) {
+            attribute.set_start_index(static_cast<guint>(begin));
+            attribute.set_end_index(static_cast<guint>(end));
+            attributes.insert(attribute);
+        }
+    }
+    content_label_->set_attributes(attributes);
+    highlighted_ = !hits_.empty();
 }
 
 void ClipCard::toggle_expand() {
