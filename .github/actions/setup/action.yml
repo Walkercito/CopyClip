@@ -40,7 +40,7 @@ runs:
         fi
 
     - name: Cache vcpkg downloads and binary artifacts
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cache/vcpkg/archives
