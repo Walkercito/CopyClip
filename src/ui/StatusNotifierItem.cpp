@@ -7,6 +7,7 @@
 #include <spdlog/spdlog.h>
 
 #include <array>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -172,6 +173,19 @@ GVariant* build_layout() {
     return g_variant_new_tuple(fields.data(), fields.size());
 }
 
+// The item id of a dbusmenu event "(isvu)" when that event is a click.
+[[nodiscard]] std::optional<int> clicked_item(GVariant* event) {
+    GVariant* id_value = g_variant_get_child_value(event, 0);
+    GVariant* name_value = g_variant_get_child_value(event, 1);
+    std::optional<int> id;
+    if (g_strcmp0(g_variant_get_string(name_value, nullptr), "clicked") == 0) {
+        id = g_variant_get_int32(id_value);
+    }
+    g_variant_unref(id_value);
+    g_variant_unref(name_value);
+    return id;
+}
+
 } // namespace
 
 StatusNotifierItem::StatusNotifierItem(std::string icon_name, Callback on_open,
@@ -330,13 +344,9 @@ void StatusNotifierItem::handle_menu_call(GDBusConnection* /*connection*/, const
         return;
     }
     if (g_strcmp0(method, "Event") == 0) {
-        GVariant* id_value = g_variant_get_child_value(params, 0);
-        GVariant* event_value = g_variant_get_child_value(params, 1);
-        if (g_strcmp0(g_variant_get_string(event_value, nullptr), "clicked") == 0) {
-            self->dispatch_menu_event(g_variant_get_int32(id_value));
+        if (const std::optional<int> id = clicked_item(params)) {
+            self->dispatch_menu_event(*id);
         }
-        g_variant_unref(id_value);
-        g_variant_unref(event_value);
         g_dbus_method_invocation_return_value(invocation, nullptr);
         return;
     }
@@ -353,6 +363,17 @@ void StatusNotifierItem::handle_menu_call(GDBusConnection* /*connection*/, const
         return;
     }
     if (g_strcmp0(method, "EventGroup") == 0) {
+        // libdbusmenu (Cinnamon, MATE, XFCE panels) sends clicks here, not via Event.
+        GVariant* events = g_variant_get_child_value(params, 0);
+        for (gsize i = 0; i < g_variant_n_children(events); ++i) {
+            GVariant* event = g_variant_get_child_value(events, i);
+            const std::optional<int> id = clicked_item(event);
+            g_variant_unref(event);
+            if (id) {
+                self->dispatch_menu_event(*id);
+            }
+        }
+        g_variant_unref(events);
         GVariant* id_errors = g_variant_new_array(G_VARIANT_TYPE("i"), nullptr, 0);
         g_dbus_method_invocation_return_value(invocation, g_variant_new_tuple(&id_errors, 1));
         return;
