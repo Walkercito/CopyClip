@@ -84,7 +84,14 @@ constexpr auto kModifierPollInterval = std::chrono::milliseconds(10);
     return false;
 }
 
-enum class XtestPaste : std::uint8_t { Injected, Unavailable, ModifiersHeld };
+[[nodiscard]] Window focused_window(Display* display) {
+    Window focus = None;
+    int revert_to = 0;
+    XGetInputFocus(display, &focus, &revert_to);
+    return focus;
+}
+
+enum class XtestPaste : std::uint8_t { Injected, Unavailable, ModifiersHeld, FocusMoved };
 
 struct DisplayCloser {
     void operator()(Display* display) const { XCloseDisplay(display); }
@@ -110,8 +117,13 @@ struct DisplayCloser {
     if (ctrl == 0 || v == 0) {
         return XtestPaste::Unavailable;
     }
+    const Window target = focused_window(display.get());
     if (!stray_modifiers_released(display.get())) {
         return XtestPaste::ModifiersHeld;
+    }
+    // The wait can outlast the window the clip was meant for.
+    if (focused_window(display.get()) != target) {
+        return XtestPaste::FocusMoved;
     }
     bool ok = true;
     for (const auto& [code, pressed] : ctrl_v_strokes(ctrl, v)) {
@@ -247,6 +259,9 @@ void KeystrokePaster::paste() const {
             case XtestPaste::ModifiersHeld:
                 // Every other method would send the held modifier too.
                 logger->warn("auto-paste: modifier keys still held; clip left on the clipboard");
+                return;
+            case XtestPaste::FocusMoved:
+                logger->warn("auto-paste: focus moved during the wait; clip left on the clipboard");
                 return;
             case XtestPaste::Unavailable:
                 break;
