@@ -60,8 +60,8 @@ constexpr auto kModifierPollInterval = std::chrono::milliseconds(10);
 
 // XTEST adds to the keys physically held: a Shift or Alt still down from the paste
 // shortcut would turn Ctrl+V into another shortcut. Wait for its release rather than
-// fake one, which could leave the key stuck.
-void wait_for_stray_modifiers(Display* display) {
+// fake one, which could leave the key stuck. False when it is still held at the deadline.
+[[nodiscard]] bool stray_modifiers_released(Display* display) {
     const Window root = XDefaultRootWindow(display);
     const auto deadline = std::chrono::steady_clock::now() + kModifierReleaseTimeout;
     while (std::chrono::steady_clock::now() < deadline) {
@@ -71,15 +71,20 @@ void wait_for_stray_modifiers(Display* display) {
         int root_y = 0;
         int window_x = 0;
         int window_y = 0;
-        unsigned int mask = 0;
-        if (XQueryPointer(display, root, &root_return, &child, &root_x, &root_y, &window_x,
-                          &window_y, &mask) == False ||
-            (mask & kStrayModifiers) == 0) {
-            return;
+        // Starts as held: a failed reply leaves it unwritten. False from the call only means
+        // the pointer is on another screen; the mask is filled either way.
+        unsigned int mask = kStrayModifiers;
+        static_cast<void>(XQueryPointer(display, root, &root_return, &child, &root_x, &root_y,
+                                        &window_x, &window_y, &mask));
+        if ((mask & kStrayModifiers) == 0) {
+            return true;
         }
         std::this_thread::sleep_for(kModifierPollInterval);
     }
+    return false;
 }
+
+enum class XtestPaste : std::uint8_t { Injected, Unavailable, ModifiersHeld };
 
 struct DisplayCloser {
     void operator()(Display* display) const { XCloseDisplay(display); }
@@ -88,31 +93,33 @@ struct DisplayCloser {
 // Inject Ctrl+V through XTEST, the X server's own input-synthesis extension: no
 // device permission or external tool needed. X11 sessions only — under XWayland it
 // would reach X11 clients alone.
-[[nodiscard]] bool paste_via_xtest() {
+[[nodiscard]] XtestPaste paste_via_xtest() {
     const std::unique_ptr<Display, DisplayCloser> display{XOpenDisplay(nullptr)};
     if (!display) {
-        return false;
+        return XtestPaste::Unavailable;
     }
     int event_base = 0;
     int error_base = 0;
     int major = 0;
     int minor = 0;
     if (XTestQueryExtension(display.get(), &event_base, &error_base, &major, &minor) == False) {
-        return false;
+        return XtestPaste::Unavailable;
     }
     const KeyCode ctrl = XKeysymToKeycode(display.get(), XK_Control_L);
     const KeyCode v = XKeysymToKeycode(display.get(), XK_v);
     if (ctrl == 0 || v == 0) {
-        return false;
+        return XtestPaste::Unavailable;
     }
-    wait_for_stray_modifiers(display.get());
+    if (!stray_modifiers_released(display.get())) {
+        return XtestPaste::ModifiersHeld;
+    }
     bool ok = true;
     for (const auto& [code, pressed] : ctrl_v_strokes(ctrl, v)) {
         ok = ok && XTestFakeKeyEvent(display.get(), code, pressed ? True : False, CurrentTime) != 0;
         XFlush(display.get());
         std::this_thread::sleep_for(kKeyEventDelay);
     }
-    return ok;
+    return ok ? XtestPaste::Injected : XtestPaste::Unavailable;
 }
 
 // Driving /dev/uinput means C open()/ioctl() varargs and a flat type/code/value
@@ -232,9 +239,18 @@ void KeystrokePaster::paste() const {
     const core::SessionType session = session_;
     const std::shared_ptr<spdlog::logger> logger = spdlog::default_logger();
     std::thread([session, logger] {
-        if (session == core::SessionType::X11 && paste_via_xtest()) {
-            logger->debug("auto-paste: Ctrl+V injected via XTEST");
-            return;
+        if (session == core::SessionType::X11) {
+            switch (paste_via_xtest()) {
+            case XtestPaste::Injected:
+                logger->debug("auto-paste: Ctrl+V injected via XTEST");
+                return;
+            case XtestPaste::ModifiersHeld:
+                // Every other method would send the held modifier too.
+                logger->warn("auto-paste: modifier keys still held; clip left on the clipboard");
+                return;
+            case XtestPaste::Unavailable:
+                break;
+            }
         }
         if (paste_via_uinput()) {
             logger->debug("auto-paste: Ctrl+V injected via /dev/uinput");
