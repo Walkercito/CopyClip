@@ -3,6 +3,7 @@
 #include "config/Constants.hpp"
 #include "core/Hotkeys.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -59,6 +60,23 @@ std::string build_keybinding_array(const std::vector<std::string>& paths) {
     }
     result += ']';
     return result;
+}
+
+std::vector<std::string> with_keybinding_entry(std::vector<std::string> entries,
+                                               std::string_view entry,
+                                               std::string_view reload_marker) {
+    if (std::ranges::find(entries, entry) == entries.end()) {
+        entries.emplace_back(entry);
+    }
+    if (!reload_marker.empty()) {
+        if (const auto marker = std::ranges::find(entries, reload_marker);
+            marker != entries.end()) {
+            entries.erase(marker);
+        } else {
+            entries.emplace_back(reload_marker);
+        }
+    }
+    return entries;
 }
 
 } // namespace copyclip::ui

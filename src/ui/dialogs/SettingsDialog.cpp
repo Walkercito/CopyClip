@@ -3,7 +3,7 @@
 #include "core/Enums.hpp"
 #include "core/Models.hpp"
 #include "ui/Constants.hpp"
-#include "ui/GnomeShortcut.hpp"
+#include "ui/DesktopShortcut.hpp"
 #include "ui/KeyAction.hpp"
 #include "ui/ShortcutText.hpp"
 
@@ -104,7 +104,7 @@ SettingsDialog::SettingsDialog(GtkWidget* parent, core::SettingsService& setting
     gtk_widget_set_tooltip_text(GTK_WIDGET(shortcut_enabled_row),
                                 "Open CopyClip from anywhere with a keyboard shortcut");
     adw_switch_row_set_active(shortcut_enabled_row,
-                              static_cast<gboolean>(is_gnome_shortcut_registered()));
+                              static_cast<gboolean>(is_desktop_shortcut_registered()));
     adw_preferences_group_add(shortcut_group, GTK_WIDGET(shortcut_enabled_row));
     g_signal_connect(shortcut_enabled_row, "notify::active",
                      G_CALLBACK(&SettingsDialog::on_shortcut_toggled), this);
@@ -191,7 +191,7 @@ void SettingsDialog::on_shortcut_toggled(GObject* row, GParamSpec* /*spec*/, gpo
         adw_switch_row_get_active(ADW_SWITCH_ROW(row)) != FALSE);
     // Registration can fail (e.g. off GNOME); make the switch reflect what actually
     // happened rather than the user's intent, so it can't show "on" while unbound.
-    adw_switch_row_set_active(ADW_SWITCH_ROW(row), is_gnome_shortcut_registered() ? TRUE : FALSE);
+    adw_switch_row_set_active(ADW_SWITCH_ROW(row), is_desktop_shortcut_registered() ? TRUE : FALSE);
 }
 
 void SettingsDialog::on_auto_hide_toggled(GObject* row, GParamSpec* /*spec*/, gpointer self) {
@@ -224,8 +224,8 @@ void SettingsDialog::show_toast(const char* title) {
 void SettingsDialog::apply_open_accelerator(const std::string& accelerator) {
     update_string(&core::Settings::hotkey, accelerator);
     // Only refresh the binding if the shortcut is currently enabled.
-    if (is_gnome_shortcut_registered()) {
-        register_gnome_shortcut(executable_path(), accelerator);
+    if (is_desktop_shortcut_registered()) {
+        register_desktop_shortcut(executable_path(), accelerator);
     }
 }
 
@@ -253,8 +253,8 @@ void SettingsDialog::apply_pin_accelerator(const std::string& accelerator) {
 
 void SettingsDialog::apply_shortcut_enabled(bool active) {
     const bool ok =
-        active ? register_gnome_shortcut(executable_path(), settings_.get().settings().hotkey)
-               : unregister_gnome_shortcut();
+        active ? register_desktop_shortcut(executable_path(), settings_.get().settings().hotkey)
+               : unregister_desktop_shortcut();
     if (!ok) {
         spdlog::warn("global shortcut could not be {}", active ? "registered" : "removed");
     }

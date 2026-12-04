@@ -26,7 +26,7 @@ add_library(
   MainWindow.cpp
   Application.cpp
   GdkClipboardSource.cpp
-  GnomeShortcut.cpp
+  DesktopShortcut.cpp
   StatusNotifierItem.cpp
   KeystrokePaster.cpp
   CopyAction.cpp

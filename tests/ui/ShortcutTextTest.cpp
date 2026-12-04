@@ -13,6 +13,7 @@ using copyclip::ui::paste_quick_picks;
 using copyclip::ui::pin_quick_picks;
 using copyclip::ui::quick_picks;
 using copyclip::ui::QuickPick;
+using copyclip::ui::with_keybinding_entry;
 
 // quick_picks() surfaces the presets as label/accelerator pairs for the capture
 // UI's one-tap buttons; Super+V leads, and none is blank.
@@ -60,6 +61,21 @@ TEST(ShortcutTextTest, RoundTripsAppendedPath) {
     std::vector<std::string> paths = parse_keybinding_paths("['/x/']");
     paths.emplace_back("/a/");
     EXPECT_EQ(build_keybinding_array(paths), "['/x/', '/a/']");
+}
+
+TEST(ShortcutTextTest, AddsEntryOnce) {
+    EXPECT_EQ(with_keybinding_entry({"/x/"}, "/a/", ""), (std::vector<std::string>{"/x/", "/a/"}));
+    EXPECT_EQ(with_keybinding_entry({"/a/", "/x/"}, "/a/", ""),
+              (std::vector<std::string>{"/a/", "/x/"}));
+}
+
+// Cinnamon reloads only on a list change, so every call flips the marker.
+TEST(ShortcutTextTest, TogglesReloadMarker) {
+    const std::vector<std::string> first =
+        with_keybinding_entry({"custom0"}, "custom900", "__dummy__");
+    EXPECT_EQ(first, (std::vector<std::string>{"custom0", "custom900", "__dummy__"}));
+    EXPECT_EQ(with_keybinding_entry(first, "custom900", "__dummy__"),
+              (std::vector<std::string>{"custom0", "custom900"}));
 }
 
 } // namespace
