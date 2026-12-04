@@ -9,7 +9,9 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -27,6 +29,7 @@ struct KeybindingStore {
     const char* binding_schema; // the relocatable schema of the entry's keys
     const char* binding_path;   // where those keys live
     bool binding_is_list;       // Cinnamon binds a list of accelerators, GNOME one
+    bool entry_is_shared;       // a numbered slot another shortcut may hold
     const char* reload_marker;  // toggled so the desktop reloads the list; "" for none
 };
 
@@ -40,6 +43,7 @@ constexpr KeybindingStore kGnomeStore{
     .binding_schema = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding",
     .binding_path = kGnomeKeybindingPath,
     .binding_is_list = false,
+    .entry_is_shared = false,
     .reload_marker = "",
 };
 
@@ -53,6 +57,7 @@ constexpr KeybindingStore kCinnamonStore{
     .binding_schema = "org.cinnamon.desktop.keybindings.custom-keybinding",
     .binding_path = "/org/cinnamon/desktop/keybindings/custom-keybindings/custom900/",
     .binding_is_list = true,
+    .entry_is_shared = true,
     .reload_marker = "__dummy__",
 };
 
@@ -102,12 +107,38 @@ bool run_gsettings(const std::vector<std::string>& args, std::string* output) {
     return value;
 }
 
-[[nodiscard]] std::vector<std::string> custom_keybinding_entries(const KeybindingStore& store) {
+// Empty when the list cannot be read: writing a list built from nothing would
+// drop every other custom shortcut.
+[[nodiscard]] std::optional<std::vector<std::string>>
+custom_keybinding_entries(const KeybindingStore& store) {
     std::string current;
     if (!run_gsettings({"get", store.list_schema, store.list_key}, &current)) {
-        return {};
+        return std::nullopt;
     }
     return parse_keybinding_paths(trim_trailing_whitespace(current));
+}
+
+[[nodiscard]] std::string binding_schema_path(const KeybindingStore& store) {
+    return std::string{store.binding_schema} + ":" + store.binding_path;
+}
+
+enum class EntryOwner : std::uint8_t { Absent, CopyClip, Other };
+
+// A shared slot is CopyClip's only while it carries CopyClip's name; another
+// shortcut there must be neither overwritten nor removed.
+[[nodiscard]] EntryOwner entry_owner(const KeybindingStore& store,
+                                     const std::vector<std::string>& entries) {
+    if (std::ranges::find(entries, store.entry) == entries.end()) {
+        return EntryOwner::Absent;
+    }
+    if (!store.entry_is_shared) {
+        return EntryOwner::CopyClip;
+    }
+    std::string name;
+    const bool read = run_gsettings({"get", binding_schema_path(store), "name"}, &name);
+    return read && trim_trailing_whitespace(name) == as_gvariant_string(kShortcutName)
+               ? EntryOwner::CopyClip
+               : EntryOwner::Other;
 }
 
 bool set_custom_keybinding_entries(const KeybindingStore& store,
@@ -129,7 +160,16 @@ bool register_desktop_shortcut(const std::string& command, const std::string& ac
         return false;
     }
     const KeybindingStore& store = current_store();
-    const std::string binding_schema = std::string{store.binding_schema} + ":" + store.binding_path;
+    const std::optional<std::vector<std::string>> entries = custom_keybinding_entries(store);
+    if (!entries) {
+        return false;
+    }
+    if (entry_owner(store, *entries) == EntryOwner::Other) {
+        spdlog::warn("global shortcut: {} belongs to another shortcut; leaving it alone",
+                     store.entry);
+        return false;
+    }
+    const std::string binding_schema = binding_schema_path(store);
     const std::string binding = store.binding_is_list ? build_keybinding_array({accelerator})
                                                       : as_gvariant_string(accelerator);
 
@@ -140,9 +180,8 @@ bool register_desktop_shortcut(const std::string& command, const std::string& ac
                       nullptr) &&
         run_gsettings({"set", binding_schema, "command", as_gvariant_string(command)}, nullptr) &&
         run_gsettings({"set", binding_schema, "binding", binding}, nullptr) &&
-        set_custom_keybinding_entries(store,
-                                      with_keybinding_entry(custom_keybinding_entries(store),
-                                                            store.entry, store.reload_marker));
+        set_custom_keybinding_entries(
+            store, with_keybinding_entry(*entries, store.entry, store.reload_marker));
     if (!ok) {
         // A stale entry with partly-updated keys would read as "registered" while
         // binding the wrong thing — roll the whole thing back.
@@ -158,13 +197,15 @@ bool unregister_desktop_shortcut() {
         return false;
     }
     const KeybindingStore& store = current_store();
-    std::vector<std::string> entries = custom_keybinding_entries(store);
-    const auto removed = std::remove(entries.begin(), entries.end(), store.entry);
-    if (removed == entries.end()) {
-        return true; // already absent
+    std::optional<std::vector<std::string>> entries = custom_keybinding_entries(store);
+    if (!entries) {
+        return false;
     }
-    entries.erase(removed, entries.end());
-    return set_custom_keybinding_entries(store, entries);
+    if (entry_owner(store, *entries) != EntryOwner::CopyClip) {
+        return true; // CopyClip's binding is already absent
+    }
+    std::erase(*entries, store.entry);
+    return set_custom_keybinding_entries(store, *entries);
 }
 
 bool is_desktop_shortcut_registered() {
@@ -172,8 +213,8 @@ bool is_desktop_shortcut_registered() {
         return false;
     }
     const KeybindingStore& store = current_store();
-    const std::vector<std::string> entries = custom_keybinding_entries(store);
-    return std::find(entries.begin(), entries.end(), store.entry) != entries.end();
+    const std::optional<std::vector<std::string>> entries = custom_keybinding_entries(store);
+    return entries && entry_owner(store, *entries) == EntryOwner::CopyClip;
 }
 
 } // namespace copyclip::ui
