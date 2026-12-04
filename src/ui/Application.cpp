@@ -3,7 +3,7 @@
 #include "core/Enums.hpp"
 #include "core/Platform.hpp"
 #include "ui/Constants.hpp"
-#include "ui/GnomeShortcut.hpp"
+#include "ui/DesktopShortcut.hpp"
 
 #include <adwaita.h>
 
@@ -75,10 +75,10 @@ void Application::on_activate() {
                     window_->native(), settings_.get().settings().hotkey,
                     [this](const std::string& accelerator) {
                         settings_.get().complete_first_run(accelerator);
-                        register_gnome_shortcut(executable_path(), accelerator);
+                        register_desktop_shortcut(executable_path(), accelerator);
                     });
-            } else if (is_gnome_shortcut_registered()) {
-                register_gnome_shortcut(executable_path(), settings_.get().settings().hotkey);
+            } else if (is_desktop_shortcut_registered()) {
+                register_desktop_shortcut(executable_path(), settings_.get().settings().hotkey);
             }
         });
     }

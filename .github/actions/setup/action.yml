@@ -20,7 +20,7 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install -y qt6-base-dev qt6-tools-dev libgtkmm-4.0-dev libadwaita-1-dev \
-          libgl-dev libx11-dev ninja-build
+          libgl-dev libx11-dev libxtst-dev ninja-build
         if [ "${{ inputs.valgrind }}" = "true" ]; then
           sudo apt-get install -y valgrind
         fi

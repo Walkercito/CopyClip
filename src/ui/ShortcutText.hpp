@@ -1,7 +1,7 @@
 #pragma once
 
 // Pure helpers for desktop-shortcut registration — no GTK, so they unit-test
-// headless. The GNOME side (GnomeShortcut) shells out to gsettings using these.
+// headless. DesktopShortcut shells out to gsettings using these.
 
 #include <string>
 #include <string_view>
@@ -29,5 +29,11 @@ struct QuickPick {
 
 // Render entries back into a gsettings string-array value ("@as []" when empty).
 [[nodiscard]] std::string build_keybinding_array(const std::vector<std::string>& paths);
+
+// `entries` with `entry` listed once. A non-empty `reload_marker` is toggled too,
+// so the list always changes: Cinnamon reloads custom keybindings only then.
+[[nodiscard]] std::vector<std::string> with_keybinding_entry(std::vector<std::string> entries,
+                                                             std::string_view entry,
+                                                             std::string_view reload_marker);
 
 } // namespace copyclip::ui

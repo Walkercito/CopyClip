@@ -21,6 +21,11 @@
 #include <utility>
 #include <vector>
 
+// Last: Xlib's macros (None, True, Bool, Status...) would clash with the headers above.
+#include <X11/Xlib.h>
+#include <X11/extensions/XTest.h>
+#include <X11/keysym.h>
+
 namespace copyclip::ui {
 
 namespace {
@@ -40,6 +45,108 @@ constexpr const char* kDeviceName = "copyclip-paste";
 constexpr std::int32_t kKeyPress = 1;
 constexpr std::int32_t kKeyRelease = 0;
 constexpr std::int32_t kSynValue = 0;
+
+// Ctrl+V as four key events: press Ctrl, press V, release V, release Ctrl.
+template <typename Code>
+[[nodiscard]] constexpr std::array<std::pair<Code, bool>, 4> ctrl_v_strokes(Code ctrl, Code v) {
+    return {{{ctrl, true}, {v, true}, {v, false}, {ctrl, false}}};
+}
+
+// Shift, Alt, Super and AltGr. Ctrl is part of Ctrl+V; Caps Lock and Num Lock are toggles.
+constexpr auto kStrayModifiers =
+    static_cast<unsigned int>(ShiftMask | Mod1Mask | Mod4Mask | Mod5Mask);
+constexpr auto kModifierReleaseTimeout = std::chrono::seconds(1);
+constexpr auto kModifierPollInterval = std::chrono::milliseconds(10);
+
+struct PointerState {
+    unsigned int modifiers;
+    Window top_level; // the root's child under the pointer
+};
+
+[[nodiscard]] PointerState query_pointer(Display* display) {
+    Window root_return = None;
+    int root_x = 0;
+    int root_y = 0;
+    int window_x = 0;
+    int window_y = 0;
+    // Modifiers start as held: a failed reply leaves them unwritten.
+    PointerState state{.modifiers = kStrayModifiers, .top_level = None};
+    const auto query = [&](Window root) {
+        return XQueryPointer(display, root, &root_return, &state.top_level, &root_x, &root_y,
+                             &window_x, &window_y, &state.modifiers) != False;
+    };
+    // False with a root: the pointer is on that other screen, and only its root knows the
+    // child. The mask is filled either way.
+    if (!query(XDefaultRootWindow(display)) && root_return != None) {
+        static_cast<void>(query(root_return));
+    }
+    return state;
+}
+
+// XTEST adds to the keys physically held: a Shift or Alt still down from the paste
+// shortcut would turn Ctrl+V into another shortcut. Wait for its release rather than
+// fake one, which could leave the key stuck. False when it is still held at the deadline.
+[[nodiscard]] bool stray_modifiers_released(Display* display) {
+    const auto deadline = std::chrono::steady_clock::now() + kModifierReleaseTimeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if ((query_pointer(display).modifiers & kStrayModifiers) == 0) {
+            return true;
+        }
+        std::this_thread::sleep_for(kModifierPollInterval);
+    }
+    return false;
+}
+
+// Under PointerRoot focus, keys go to the window under the pointer.
+[[nodiscard]] Window focused_window(Display* display) {
+    Window focus = None;
+    int revert_to = 0;
+    XGetInputFocus(display, &focus, &revert_to);
+    return focus == PointerRoot ? query_pointer(display).top_level : focus;
+}
+
+enum class XtestPaste : std::uint8_t { Injected, Unavailable, ModifiersHeld, FocusMoved };
+
+struct DisplayCloser {
+    void operator()(Display* display) const { XCloseDisplay(display); }
+};
+
+// Inject Ctrl+V through XTEST, the X server's own input-synthesis extension: no
+// device permission or external tool needed. X11 sessions only — under XWayland it
+// would reach X11 clients alone.
+[[nodiscard]] XtestPaste paste_via_xtest() {
+    const std::unique_ptr<Display, DisplayCloser> display{XOpenDisplay(nullptr)};
+    if (!display) {
+        return XtestPaste::Unavailable;
+    }
+    int event_base = 0;
+    int error_base = 0;
+    int major = 0;
+    int minor = 0;
+    if (XTestQueryExtension(display.get(), &event_base, &error_base, &major, &minor) == False) {
+        return XtestPaste::Unavailable;
+    }
+    const KeyCode ctrl = XKeysymToKeycode(display.get(), XK_Control_L);
+    const KeyCode v = XKeysymToKeycode(display.get(), XK_v);
+    if (ctrl == 0 || v == 0) {
+        return XtestPaste::Unavailable;
+    }
+    const Window target = focused_window(display.get());
+    if (!stray_modifiers_released(display.get())) {
+        return XtestPaste::ModifiersHeld;
+    }
+    // The wait can outlast the window the clip was meant for.
+    if (focused_window(display.get()) != target) {
+        return XtestPaste::FocusMoved;
+    }
+    bool ok = true;
+    for (const auto& [code, pressed] : ctrl_v_strokes(ctrl, v)) {
+        ok = ok && XTestFakeKeyEvent(display.get(), code, pressed ? True : False, CurrentTime) != 0;
+        XFlush(display.get());
+        std::this_thread::sleep_for(kKeyEventDelay);
+    }
+    return ok ? XtestPaste::Injected : XtestPaste::Unavailable;
+}
 
 // Driving /dev/uinput means C open()/ioctl() varargs and a flat type/code/value
 // event struct, which trip pro-type-vararg and easily-swappable-parameters — rules
@@ -109,15 +216,11 @@ private:
     device.mark_created();
     std::this_thread::sleep_for(kDeviceSettle);
 
-    // Press Ctrl, press V, release V, release Ctrl — each followed by a SYN report.
-    const std::array<std::pair<std::uint16_t, std::int32_t>, 4> strokes = {
-        {{KEY_LEFTCTRL, kKeyPress},
-         {KEY_V, kKeyPress},
-         {KEY_V, kKeyRelease},
-         {KEY_LEFTCTRL, kKeyRelease}}};
+    // Each key event is followed by a SYN report.
     bool ok = true;
-    for (const auto& [code, value] : strokes) {
-        ok = ok && emit(fd, EV_KEY, code, value) && emit(fd, EV_SYN, SYN_REPORT, kSynValue);
+    for (const auto& [code, pressed] : ctrl_v_strokes<std::uint16_t>(KEY_LEFTCTRL, KEY_V)) {
+        ok = ok && emit(fd, EV_KEY, code, pressed ? kKeyPress : kKeyRelease) &&
+             emit(fd, EV_SYN, SYN_REPORT, kSynValue);
         std::this_thread::sleep_for(kKeyEventDelay);
     }
     return ok;
@@ -162,6 +265,22 @@ void KeystrokePaster::paste() const {
     const core::SessionType session = session_;
     const std::shared_ptr<spdlog::logger> logger = spdlog::default_logger();
     std::thread([session, logger] {
+        if (session == core::SessionType::X11) {
+            switch (paste_via_xtest()) {
+            case XtestPaste::Injected:
+                logger->debug("auto-paste: Ctrl+V injected via XTEST");
+                return;
+            case XtestPaste::ModifiersHeld:
+                // Every other method would send the held modifier too.
+                logger->warn("auto-paste: modifier keys still held; clip left on the clipboard");
+                return;
+            case XtestPaste::FocusMoved:
+                logger->warn("auto-paste: focus moved during the wait; clip left on the clipboard");
+                return;
+            case XtestPaste::Unavailable:
+                break;
+            }
+        }
         if (paste_via_uinput()) {
             logger->debug("auto-paste: Ctrl+V injected via /dev/uinput");
             return;
