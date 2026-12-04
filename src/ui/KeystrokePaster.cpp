@@ -58,25 +58,33 @@ constexpr auto kStrayModifiers =
 constexpr auto kModifierReleaseTimeout = std::chrono::seconds(1);
 constexpr auto kModifierPollInterval = std::chrono::milliseconds(10);
 
+struct PointerState {
+    unsigned int modifiers;
+    Window top_level; // the root's child under the pointer
+};
+
+[[nodiscard]] PointerState query_pointer(Display* display) {
+    Window root_return = 0;
+    int root_x = 0;
+    int root_y = 0;
+    int window_x = 0;
+    int window_y = 0;
+    // Modifiers start as held: a failed reply leaves them unwritten. False from the call
+    // only means the pointer is on another screen; the mask is filled either way.
+    PointerState state{.modifiers = kStrayModifiers, .top_level = None};
+    static_cast<void>(XQueryPointer(display, XDefaultRootWindow(display), &root_return,
+                                    &state.top_level, &root_x, &root_y, &window_x, &window_y,
+                                    &state.modifiers));
+    return state;
+}
+
 // XTEST adds to the keys physically held: a Shift or Alt still down from the paste
 // shortcut would turn Ctrl+V into another shortcut. Wait for its release rather than
 // fake one, which could leave the key stuck. False when it is still held at the deadline.
 [[nodiscard]] bool stray_modifiers_released(Display* display) {
-    const Window root = XDefaultRootWindow(display);
     const auto deadline = std::chrono::steady_clock::now() + kModifierReleaseTimeout;
     while (std::chrono::steady_clock::now() < deadline) {
-        Window root_return = 0;
-        Window child = 0;
-        int root_x = 0;
-        int root_y = 0;
-        int window_x = 0;
-        int window_y = 0;
-        // Starts as held: a failed reply leaves it unwritten. False from the call only means
-        // the pointer is on another screen; the mask is filled either way.
-        unsigned int mask = kStrayModifiers;
-        static_cast<void>(XQueryPointer(display, root, &root_return, &child, &root_x, &root_y,
-                                        &window_x, &window_y, &mask));
-        if ((mask & kStrayModifiers) == 0) {
+        if ((query_pointer(display).modifiers & kStrayModifiers) == 0) {
             return true;
         }
         std::this_thread::sleep_for(kModifierPollInterval);
@@ -84,11 +92,12 @@ constexpr auto kModifierPollInterval = std::chrono::milliseconds(10);
     return false;
 }
 
+// Under PointerRoot focus, keys go to the window under the pointer.
 [[nodiscard]] Window focused_window(Display* display) {
     Window focus = None;
     int revert_to = 0;
     XGetInputFocus(display, &focus, &revert_to);
-    return focus;
+    return focus == PointerRoot ? query_pointer(display).top_level : focus;
 }
 
 enum class XtestPaste : std::uint8_t { Injected, Unavailable, ModifiersHeld, FocusMoved };
