@@ -3,7 +3,7 @@
 #include "ui/Constants.hpp"
 
 #include <adwaita.h>
-#include <gdk/gdkkeysyms.h>
+#include <gdk/gdk.h>
 
 #include <string>
 #include <utility>
