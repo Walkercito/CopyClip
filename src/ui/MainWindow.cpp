@@ -1,7 +1,6 @@
 #include "ui/MainWindow.hpp"
 
 #include "config/Constants.hpp"
-#include "ui/ClipText.hpp"
 #include "ui/Constants.hpp"
 #include "ui/Fuzzy.hpp"
 #include "ui/KeyAction.hpp"
@@ -18,7 +17,6 @@
 #include <gtkmm/scrolledwindow.h>
 
 #include <glibmm/main.h>
-#include <glibmm/ustring.h>
 
 #include <algorithm>
 #include <chrono>
@@ -410,16 +408,16 @@ void MainWindow::apply_filter() {
     bool selection_shown = false;
     bool reranked = false;
     std::size_t visible = 0;
+    const std::u32string query = ClipCard::fold_query(search_text_);
     for (Gtk::Widget* child = list_->get_first_child(); child != nullptr;
          child = child->get_next_sibling()) {
         auto* card = dynamic_cast<ClipCard*>(child);
         if (card == nullptr) {
             continue;
         }
-        const MatchQuality quality = match(card->content());
-        reranked = reranked || quality != card->match();
-        card->set_match(quality);
-        card->set_query(search_text_);
+        const MatchQuality before = card->match();
+        const MatchQuality quality = card->search(query);
+        reranked = reranked || quality != before;
         const bool shown = quality != MatchQuality::None;
         card->set_visible(shown);
         if (!shown) {
@@ -688,17 +686,6 @@ void MainWindow::open_settings() {
         [this] { apply_theme(settings_.get().settings().theme); }, [this] { refresh_tray(); },
         // On close, drop the wrapper (on idle, not mid-signal) so it can reopen.
         [this] { Glib::signal_idle().connect_once([this] { settings_dialog_.reset(); }); });
-}
-
-MatchQuality MainWindow::match(const std::string& content) const {
-    if (search_text_.empty()) {
-        return MatchQuality::Substring; // the empty query: a substring of everything
-    }
-    // Fuzzy match, case-folded through Glib for Unicode correctness. Sanitize the
-    // content first: a legacy clip may hold invalid UTF-8, which Glib::ustring's
-    // case-folding rejects.
-    return match_quality(Glib::ustring{search_text_}.lowercase().raw(),
-                         Glib::ustring{make_valid_utf8(content)}.lowercase().raw());
 }
 
 GtkWidget* MainWindow::native() const {

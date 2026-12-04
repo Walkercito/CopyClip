@@ -1,83 +1,76 @@
 #include "ui/Fuzzy.hpp"
 
-#include <algorithm>
-#include <cctype>
+#include "ui/ClipText.hpp"
+
 #include <cstddef>
-#include <functional>
+#include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace copyclip::ui {
 
-namespace {
-
-[[nodiscard]] char lower(char c) {
-    return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+std::u32string fold_text(std::string_view text, CaseFold fold) {
+    std::u32string folded;
+    folded.reserve(text.size());
+    FlatReader reader{text};
+    while (const auto code_point = reader.next()) {
+        folded.push_back(fold(code_point->value));
+    }
+    return folded;
 }
 
-// True when `query` appears in `text` as one contiguous run.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): query/text read clearly.
-[[nodiscard]] bool contains(std::string_view query, std::string_view text) {
-    return !std::ranges::search(text, query, std::ranges::equal_to{}, lower, lower).empty();
-}
-
-// Offsets in `text` of the characters that spell a non-empty `query` in order,
-// taking each at its first chance — empty when the query is not spelled out.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): query/text read clearly.
-[[nodiscard]] std::vector<std::size_t> in_order_offsets(std::string_view query,
-                                                        std::string_view text) {
-    std::vector<std::size_t> offsets;
-    offsets.reserve(query.size());
-    for (std::size_t at = 0; at < text.size(); ++at) {
-        if (lower(text[at]) == lower(query[offsets.size()])) {
-            offsets.push_back(at);
-            if (offsets.size() == query.size()) {
-                return offsets;
+Match find_match(std::u32string_view query, std::u32string_view text) {
+    if (query.empty()) {
+        return {.quality = MatchQuality::Substring, .hits = {}};
+    }
+    std::vector<std::size_t> hits;
+    for (std::size_t at = text.find(query); at != std::u32string_view::npos;
+         at = text.find(query, at + query.size())) {
+        for (std::size_t offset = 0; offset < query.size(); ++offset) {
+            hits.push_back(at + offset);
+        }
+    }
+    if (!hits.empty()) {
+        return {.quality = MatchQuality::Substring, .hits = std::move(hits)};
+    }
+    std::u32string_view wanted = query;
+    for (std::size_t at = 0; const char32_t code_point : text) {
+        if (code_point == wanted.front()) {
+            hits.push_back(at);
+            wanted.remove_prefix(1);
+            if (wanted.empty()) {
+                return {.quality = MatchQuality::Subsequence, .hits = std::move(hits)};
             }
         }
+        ++at;
     }
-    return {};
+    return {.quality = MatchQuality::None, .hits = {}};
 }
 
-} // namespace
-
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): query/text read clearly.
-MatchQuality match_quality(std::string_view query, std::string_view text) {
-    if (query.empty()) {
-        return MatchQuality::Substring;
-    }
-    if (contains(query, text)) {
-        return MatchQuality::Substring;
-    }
-    if (!in_order_offsets(query, text).empty()) {
-        return MatchQuality::Subsequence;
-    }
-    return MatchQuality::None;
-}
-
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): query/text read clearly.
-std::vector<bool> match_mask(std::string_view query, std::string_view text) {
-    std::vector<bool> mask(text.size(), false);
-    if (query.empty()) {
-        return mask;
-    }
-    bool verbatim = false;
-    for (std::string_view rest = text;;) {
-        const auto hit = std::ranges::search(rest, query, std::ranges::equal_to{}, lower, lower);
-        if (hit.empty()) {
+std::vector<ByteRange> hit_ranges(std::string_view shown, std::span<const std::size_t> hits,
+                                  std::size_t limit) {
+    std::vector<ByteRange> ranges;
+    FlatReader reader{shown};
+    auto hit = hits.begin();
+    for (std::size_t index = 0; hit != hits.end() && (limit == 0 || index < limit); ++index) {
+        const auto code_point = reader.next();
+        if (!code_point) {
             break;
         }
-        const auto start = static_cast<std::size_t>(hit.begin() - text.begin());
-        std::fill_n(mask.begin() + static_cast<std::ptrdiff_t>(start), query.size(), true);
-        rest = text.substr(start + query.size());
-        verbatim = true;
-    }
-    if (!verbatim) {
-        for (const std::size_t at : in_order_offsets(query, text)) {
-            mask[at] = true;
+        if (index != *hit) {
+            continue;
+        }
+        ++hit;
+        if (!ranges.empty() && ranges.back().end == code_point->begin) {
+            ranges.back().end = code_point->end;
+        } else {
+            ranges.push_back({.begin = code_point->begin, .end = code_point->end});
         }
     }
-    return mask;
+    return ranges;
 }
 
 } // namespace copyclip::ui

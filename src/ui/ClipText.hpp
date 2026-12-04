@@ -5,6 +5,7 @@
 // toolkit-free library.
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -28,7 +29,32 @@ struct Preview {
 // sequence (overlong, surrogate, out-of-range, truncated) is replaced with the
 // Unicode replacement character U+FFFD. Pure (no GLib), so it stays headless-
 // testable. Used to keep binary that slipped into a clip from reaching GTK's
-// label/Pango or Glib::ustring search paths, which reject invalid UTF-8.
+// label/Pango, which rejects invalid UTF-8.
 [[nodiscard]] std::string make_valid_utf8(std::string_view text);
+
+// One code point of a text read as a single line, and the bytes [begin, end) of
+// the source it stands for: a whole whitespace run for the space that replaces it.
+struct FlatCodePoint {
+    char32_t value;
+    std::size_t begin;
+    std::size_t end;
+};
+
+// Reads valid UTF-8 the way make_preview flattens it, so the n-th code point read
+// is the n-th code point of the preview. A malformed byte reads as U+FFFD.
+class FlatReader {
+public:
+    explicit FlatReader(std::string_view text) : text_{text} {}
+
+    [[nodiscard]] std::optional<FlatCodePoint> next();
+
+    // True once a line break or tab was flattened away.
+    [[nodiscard]] bool flattened_structure() const { return structure_; }
+
+private:
+    std::string_view text_;
+    std::size_t at_ = 0;
+    bool structure_ = false;
+};
 
 } // namespace copyclip::ui

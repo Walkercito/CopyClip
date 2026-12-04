@@ -20,7 +20,6 @@
 #include "core/Interfaces.hpp"
 #include "core/SettingsService.hpp"
 #include "ui/CopyAction.hpp"
-#include "ui/Fuzzy.hpp"
 #include "ui/Paster.hpp"
 #include "ui/StatusNotifierItem.hpp"
 #include "ui/dialogs/SettingsDialog.hpp"
@@ -121,8 +120,6 @@ private:
     void pin(const std::string& content);
     void clear_history();
     void open_settings();
-    // How `content` answers the current search query.
-    [[nodiscard]] MatchQuality match(const std::string& content) const;
 
     std::reference_wrapper<core::HistoryService> history_;
     std::reference_wrapper<core::SettingsService> settings_;

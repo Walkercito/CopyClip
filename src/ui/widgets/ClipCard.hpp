@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace copyclip::ui {
@@ -34,34 +35,38 @@ public:
     ClipCard(const core::ClipboardEntry& entry, std::vector<std::byte> image, std::size_t max_chars,
              ActionCallback on_copy, ActionCallback on_pin);
 
-    // The entry's dedup key (its text, or an image hash) — the window filters on it.
-    [[nodiscard]] const std::string& content() const { return entry_.content; }
-
     // The full entry this card was built from, so the window can reconcile the list
     // incrementally — detecting a pin/timestamp change without rebuilding every card.
     [[nodiscard]] const core::ClipboardEntry& entry() const { return entry_; }
 
-    // How the card answers the window's current search. The window sets it on each
-    // filter pass, and the list sorts on it before anything else.
+    // How the card answers the window's current search; the list sorts on it before
+    // anything else.
     [[nodiscard]] MatchQuality match() const { return match_; }
-    void set_match(MatchQuality match) { match_ = match; }
 
-    // Highlight where the window's current search query hits the card's text (an
-    // empty query clears the highlight). Image cards ignore it.
-    void set_query(const std::string& query);
+    // Rate the card against a query from fold_query (empty: no search) and highlight
+    // the hits when it matches. An image matches only the empty query: its content
+    // is a hash.
+    MatchQuality search(std::u32string_view query);
+
+    // `query` folded the way cards fold their text for search.
+    [[nodiscard]] static std::u32string fold_query(std::string_view query);
 
 private:
     void render_text();
+    // Paint the hits over `shown`, the label's current text.
+    void highlight(std::string_view shown);
     void toggle_expand();
     void on_pressed(int n_press, double x, double y);
 
     core::ClipboardEntry entry_;
     std::size_t max_chars_;
     bool expanded_ = false;
-    std::string query_;                            // the search query highlighted in the text
     MatchQuality match_ = MatchQuality::Substring; // no search: every card ranks alike
-    Gtk::Label* content_label_ = nullptr;          // null for image cards
-    Gtk::Button* toggle_button_ = nullptr;         // null for image cards
+    std::u32string folded_;                // the text as searched, kept only while a search runs
+    std::vector<std::size_t> hits_;        // code points of folded_ that answer the search
+    bool highlighted_ = false;             // the label carries highlight attributes
+    Gtk::Label* content_label_ = nullptr;  // null for image cards
+    Gtk::Button* toggle_button_ = nullptr; // null for image cards
     Glib::RefPtr<Gtk::GestureClick> gesture_;
     ActionCallback on_copy_;
     ActionCallback on_pin_;
