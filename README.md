@@ -189,7 +189,7 @@ keep it maintained.
 <a href="https://buymeacoffee.com/walkercito"><img src="https://img.shields.io/badge/Buy_Me_a_Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee"></a>
 <a href="https://ko-fi.com/walkercito"><img src="https://img.shields.io/badge/Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 <a href="https://www.paypal.me/KarlaMejiasArian"><img src="https://img.shields.io/badge/PayPal-0079C1?style=for-the-badge&logo=paypal&logoColor=white" alt="PayPal"></a>
-<a href="https://walkercitodev.vercel.app/donate"><img src="https://img.shields.io/badge/Crypto-Donate-F7931A?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto donations"></a>
+<a href="https://walkercito.vercel.app/pay"><img src="https://img.shields.io/badge/Crypto-Donate-F7931A?style=for-the-badge&logo=bitcoin&logoColor=white" alt="Crypto donations"></a>
 
 ## License
 

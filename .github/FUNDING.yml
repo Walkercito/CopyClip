@@ -13,4 +13,4 @@ buy_me_a_coffee: walkercito
 
 # Custom links — PayPal and the donate page (crypto). Up to 4 URLs; each is
 # quoted because URLs contain ":".
-custom: ["https://www.paypal.me/KarlaMejiasArian", "https://walkercitodev.vercel.app/donate"]
+custom: ["https://www.paypal.me/KarlaMejiasArian", "https://walkercito.vercel.app/pay"]
