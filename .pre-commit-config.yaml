@@ -12,7 +12,7 @@ repos:
       - id: check-yaml
       - id: check-merge-conflict
       - id: check-added-large-files
-        args: ['--maxkb=1024'] # allow README image assets (banner, screenshots)
+        args: ['--maxkb=1024'] # allow the README illustrations
       - id: mixed-line-ending
         args: [--fix=lf]
 
